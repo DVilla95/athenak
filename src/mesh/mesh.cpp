@@ -732,35 +732,6 @@ void Mesh::AddCoordinatesAndPhysics(ParameterInput *pinput) {
 }
 
 //----------------------------------------------------------------------------------------
-// \fn Mesh::UpdatePrtclInfo
-
-void Mesh::UpdatePrtclInfo() {
-  // Determine total number of particles across all ranks
-  particles::Particles *ppart = pmb_pack->ppart;
-  nprtcl_thisrank = 0;
-  for (int n=0; n<nmb_packs_thisrank; ++n) {
-    nprtcl_thisrank += pmb_pack->ppart->nprtcl_thispack;
-  }
-  nprtcl_eachrank[global_variable::my_rank] = nprtcl_thisrank;
-#if MPI_PARALLEL_ENABLED
-  // Share number of particles on each rank with all ranks
-  MPI_Allgather(&nprtcl_thisrank,1,MPI_INT,nprtcl_eachrank,1,MPI_INT,MPI_COMM_WORLD);
-  if ((ncycle+1) % ndiag == 0) { // Only gather this info when it will be needed for printing diags
-    MPI_Allreduce(&pmb_pack->ppart->average_iteration_number,&avg_iter_prtcl,1,MPI_ATHENA_REAL,MPI_SUM,MPI_COMM_WORLD);
-    MPI_Allreduce(&pmb_pack->ppart->max_iteration_number,&max_iter_prtcl,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD);
-    MPI_Allreduce(&pmb_pack->ppart->fail_num,&nfails_prtcl,1,MPI_INT,MPI_SUM,MPI_COMM_WORLD);
-  }
-#endif
-  nprtcl_total = 0;
-  int n_no_prtcl = 0;
-  for (int n=0; n<global_variable::nranks; ++n) {
-    nprtcl_total += nprtcl_eachrank[n];
-    if (nprtcl_eachrank[n] == 0) {n_no_prtcl++;}
-  }
-  avg_iter_prtcl /= (global_variable::nranks - n_no_prtcl);
-}
-
-//----------------------------------------------------------------------------------------
 //! \fn Mesh::AddCyclicZoom(ParameterInput *pin)
 
 void Mesh::AddCyclicZoom(ParameterInput *pin) {

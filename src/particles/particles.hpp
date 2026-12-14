@@ -102,6 +102,7 @@ class Particles {
 	bool is_gca; // Store if the system in question has only two velocity components
   Real prtcl_push_safety; // "Safety factor" to ensure time-step doesn't cause issues when iterating
   Real prtcl_cost; // "Cost factor" for load balancing
+  bool ncycle_injection; // How often should particle injection be executed/attempted
 
   ParticlesPusher pusher;
   InjectionParams inject_pars;
@@ -134,6 +135,7 @@ class Particles {
   void GCAIterations( const Real dt );
 
   // injection/initialization functions
+  void UpdatePrtclInfo();
   void SelectCellsForInjection(DvceArray2D<int> &cell_inj, int &num_good_cells);
   void InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &num_good_cells);
 

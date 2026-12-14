@@ -304,4 +304,39 @@ void Particles::CountPartclsPerMB(int *ppmb) {
   return;
 }
 
+//----------------------------------------------------------------------------------------
+// \fn Particles::UpdatePrtclInfo
+
+void Particles::UpdatePrtclInfo() {
+  // Determine total number of particles across all ranks
+  int &np_thisrank = pmy_pack->pmesh->nprtcl_thisrank;
+  np_thisrank = 0;
+  for (int n=0; n<pmy_pack->pmesh->nmb_packs_thisrank; ++n) {
+    np_thisrank += nprtcl_thispack;
+  }
+  
+  int *np_eachrank = pmy_pack->pmesh->nprtcl_eachrank;
+  np_eachrank[global_variable::my_rank] = np_thisrank;
+#if MPI_PARALLEL_ENABLED
+  // Share number of particles on each rank with all ranks
+  MPI_Allgather(&np_thisrank,1,MPI_INT,np_eachrank,1,MPI_INT,MPI_COMM_WORLD);
+  // Gather this info when it will be needed for printing diags
+  if ( (pmy_pack->pmesh->ncycle+1) % pmy_pack->pmesh->ndiag == 0 )
+  {
+    MPI_Allreduce(&average_iteration_number,&pmy_pack->pmesh->avg_iter_prtcl,1,MPI_ATHENA_REAL,MPI_SUM,MPI_COMM_WORLD);
+    MPI_Allreduce(&max_iteration_number,&pmy_pack->pmesh->max_iter_prtcl,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD);
+    MPI_Allreduce(&fail_num,&pmy_pack->pmesh->nfails_prtcl,1,MPI_INT,MPI_SUM,MPI_COMM_WORLD);
+  }
+#endif
+  int &np_total = pmy_pack->pmesh->nprtcl_total;
+  np_total = 0;
+  int n_no_prtcl = 0;
+  for (int n=0; n<global_variable::nranks; ++n) {
+    np_total += np_eachrank[n];
+    if (np_eachrank[n] == 0) {n_no_prtcl++;}
+  }
+  pmy_pack->pmesh->avg_iter_prtcl /= (global_variable::nranks - n_no_prtcl);
+}
+
+
 } // namespace particles

@@ -233,7 +233,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         pmbp->ppart->InitializePrtcls(only_good_cells, num_good_cells);
       }
     }
-    pmbp->pmesh->UpdatePrtclInfo();
+    pmbp->ppart->UpdatePrtclInfo();
   }
 
   // return if restart
