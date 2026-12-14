@@ -631,7 +631,7 @@ void Driver::Execute(Mesh *pmesh, ParameterInput *pin, Outputs *pout, bool wdfla
 
       // AMR
       bool check_balance = false;
-      if (pmesh->ncycle%(pmesh->pmr->ncyc_check_lb) == 0) {check_balance = true;}  // not cycle to check
+      if (pmesh->ncycle%(pmesh->pmr->ncyc_check_lb) == 0) {check_balance = true;}  // check_load_balance at this cycle
       if (pmesh->multilevel) {pmesh->pmr->AdaptiveMeshRefinement(this, pin, check_balance);}
       // compute new timestep AFTER all Meshblocks refined/derefined
       pmesh->NewTimeStep(tlim);

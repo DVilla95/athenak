@@ -51,7 +51,6 @@ void TrackedParticleOutput::LoadOutputData(Mesh *pm) {
   int counter=0;
   int ntrack_ = ntrack;
   int *pcounter = &counter;
-  int ntrack_ = ntrack;
   par_for("part_update",DevExeSpace(),0,(npart-1), KOKKOS_LAMBDA(const int p) {
     if (pi(PTAG,p) < ntrack_) {
       int index = Kokkos::atomic_fetch_add(pcounter,1);

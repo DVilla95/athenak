@@ -135,13 +135,13 @@ void RefineRestart(MeshBlockPack *pmbp) {
   KOKKOS_LAMBDA(TeamMember_t tmember, const int m) {
   refine_flag.d_view(m + mbs) = 1;
   // sync host and device
-  // refine_flag.template modify<DevExeSpace>();
-  // refine_flag.template sync<HostMemSpace>();
   });
+  refine_flag.template modify<DevExeSpace>();
+  refine_flag.template sync<HostMemSpace>();
   // Refinement can only be done once at restart
   auto &ref_int = pmesh->pmr->refinement_interval;
   auto &ncyc_check = pmesh->pmr->ncyc_check_amr;
-  ref_int = static_cast<int>(1e+9);
+  ref_int = 1; // Make sure no MB "has been refined too recently". ncyc_check huge ensures refinement is never run again anyway
   ncyc_check = static_cast<int>(1e+9);
 }
 
