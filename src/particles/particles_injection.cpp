@@ -87,7 +87,7 @@ static Real ComputeAspectRatio( const int m, const int k, const int j, const int
 }
 
 KOKKOS_INLINE_FUNCTION
-static void ComputeCurrent( const Real j_thr, const Real thr_val, const int nmb, const CoordData &coord,
+static void ComputeCurrent( const Real thr_val, const int nmb, const CoordData &coord,
           const DvceFaceFld4D<Real> &bface, const DualArray1D<RegionSize> &size, const RegionIndcs &indcs,
           DvceArray5D<Real> &j_arr, Real &curr_max ) {
   const int nmkji = nmb*indcs.nx3*indcs.nx2*indcs.nx1;
@@ -136,6 +136,51 @@ static void ComputeCurrent( const Real j_thr, const Real thr_val, const int nmb,
     j_arr(m,IDN,k,j,i) = j_abs;
     max_j = std::fmax(max_j,j_abs);
   }, Kokkos::Max<Real>(curr_max) );
+  return;
+}
+
+KOKKOS_INLINE_FUNCTION
+static void ComputeVorticity( const Real thr_val, const int nmb, const CoordData &coord,
+          const DvceArray5D<Real> &vel, const DualArray1D<RegionSize> &size, const RegionIndcs &indcs,
+          DvceArray5D<Real> &j_arr, Real &vort_max ) {
+  const int nmkji = nmb*indcs.nx3*indcs.nx2*indcs.nx1;
+  const int nkji = indcs.nx3*indcs.nx2*indcs.nx1;
+  const int nji  = indcs.nx2*indcs.nx1;
+  const int is = indcs.is;
+  const int js = indcs.js;
+  const int ks = indcs.ks;
+  Kokkos::parallel_reduce("prtcls_computevort", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &max_v) {
+    // compute m,k,j,i indices of thread and call function
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/indcs.nx1;
+    int i = (idx - m*nkji - k*nji - j*indcs.nx1) + is;
+    k += ks;
+    j += js;
+    Real x1min = size.d_view(m).x1min;
+    Real x1max = size.d_view(m).x1max;
+    Real x2min = size.d_view(m).x2min;
+    Real x2max = size.d_view(m).x2max;
+    Real x3min = size.d_view(m).x3min;
+    Real x3max = size.d_view(m).x3max;
+    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
+    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
+    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
+    Real ju1 = 0.0; Real ju2 = 0.0; Real ju3 = 0.0; Real j_abs = 0.0;
+    bool thr_check = true;
+    CurlCC(m, k, j, i, vel, size.d_view(m), ju1, ju2, ju3, thr_val, thr_check);
+    if (thr_check) {
+      Real gu[4][4], gl[4][4];
+      ComputeMetricAndInverse(x1v,x2v,x3v,coord.is_minkowski,coord.bh_spin,gl,gu); 
+      j_abs = gl[1][1]*SQR(ju1) + gl[2][2]*SQR(ju2) + gl[3][3]*SQR(ju3)
+          + 2.0*gl[1][2]*ju1*ju2 + 2.0*gl[1][3]*ju1*ju3 + 2.0*gl[2][3]*ju2*ju3;
+      j_abs = sqrt(j_abs);
+    }
+    j_arr(m,IVX,k,j,i) = ju1; j_arr(m,IVY,k,j,i) = ju2; j_arr(m,IVZ,k,j,i) = ju3;  
+    j_arr(m,IDN,k,j,i) = j_abs;
+    max_v = std::fmax(max_v,j_abs);
+  }, Kokkos::Max<Real>(vort_max) );
   return;
 }
 
@@ -191,7 +236,7 @@ void Particles::SelectCellsForInjection(DvceArray2D<int> &only_good_cells, int &
             w0_.extent(0), w0_.extent(1), w0_.extent(2), w0_.extent(3), w0_.extent(4)
         );
         ComputeCurrent(
-            inject_pars.current_threshold, thr_val, nmb, coord, bface_, size, indcs,
+            thr_val, nmb, coord, bface_, size, indcs,
             j_, curr_max
         );
       }
