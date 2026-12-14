@@ -24,7 +24,12 @@ namespace particles {
 // constructor, initializes data structures and parameters
 
 Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
-    pmy_pack(ppack) {
+    pmy_pack(ppack),
+    fail_num(0),
+    average_iteration_number(0),
+    max_iteration_number(0),
+    nprtcl_thispack(0),
+    max_tag_assigned(0) {
   // check this is at least a 2D problem
   if (pmy_pack->pmesh->one_d) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
@@ -33,18 +38,12 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   }
 
   // read number of particles per cell, and calculate number of particles this pack
-  Real ppc = pin->GetOrAddReal("particles","ppc",1.0);
+  ppc = pin->GetOrAddReal("particles","ppc",1.0);
   prtcl_cost = pin->GetOrAddReal("particles","prtcl_balance_cost",0.1);
-  fail_num = 0;
-  average_iteration_number = 0.0;
-  max_iteration_number = 0;
-
-  // compute number of particles as real number, since ppc can be < 1
-  auto &indcs = pmy_pack->pmesh->mb_indcs;
-  int ncells = indcs.nx1*indcs.nx2*indcs.nx3;
-  Real r_npart = ppc*static_cast<Real>((pmy_pack->nmb_thispack)*ncells);
-  // then cast to integer
-  nprtcl_thispack = static_cast<int>(r_npart);
+  tag_assign_method = pin->GetOrAddString("particles","assign_tag","index_order");
+  max_nprtcl_total = pin->GetInteger("particles","max_nprtcl");
+  int nprtcl_per_rank = static_cast<int>(max_nprtcl_total/global_variable::nranks);
+  max_nprtcl_per_rank = pin->GetOrAddInteger("particles","max_nprtcl_per_rank",nprtcl_per_rank);
 
   // select particle type
   {
@@ -96,6 +95,8 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   inject_pars.phi_max = M_PI; //TODO: Add logic for restricting azimuthal angle at injection
   inject_pars.x3_min = pin->GetOrAddReal("particles", "x3_init_min", ppack->pmesh->mesh_size.x3min);
   inject_pars.x3_max = pin->GetOrAddReal("particles", "x3_init_max", ppack->pmesh->mesh_size.x3max);
+  // Also initialize array needed to synchronize with continuous injection
+  ninject_eachrank = new int[global_variable::nranks];
                                 //
   // Calling "GetOrAdd" permanently adds the parameter to the ParameterInput object, and it will be inherited at restart
   // but this is not necessarily desired behvior, hence approach made a bit more verbose
@@ -156,8 +157,6 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     default:
       break;
   }
-  Kokkos::realloc(prtcl_rdata, nrdata, nprtcl_thispack);
-  Kokkos::realloc(prtcl_idata, nidata, nprtcl_thispack);
 
   // allocate boundary object
   pbval_part = new ParticlesBoundaryValues(this, pin);
@@ -167,6 +166,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
 // destructor
 
 Particles::~Particles() {
+  delete [] ninject_eachrank;
   delete pbval_part;
 }
 
@@ -175,38 +175,41 @@ Particles::~Particles() {
 // Assigns tags to particles (unique integer).  Note that tracked particles are always
 // those with tag numbers less than ntrack.
 
-void Particles::CreateParticleTags(ParameterInput *pin) {
-  std::string assign = pin->GetOrAddString("particles","assign_tag","index_order");
+void Particles::CreateParticleTags() {
 
-  // tags are assigned sequentially within this rank, starting at 0 with rank=0
-  if (assign.compare("index_order") == 0) {
-    int tagstart = 0;
-    for (int n=1; n<=global_variable::my_rank; ++n) {
-      tagstart += pmy_pack->pmesh->nprtcl_eachrank[n-1];
+  int tagstart = max_tag_assigned;
+  int myrank = global_variable::my_rank;
+  const int npart_to_init = ninject_eachrank[myrank];
+  // tags are tag_assign_methoded sequentially within this rank, starting at 0 with rank=0
+  if (tag_assign_method.compare("index_order") == 0) {
+    for (int n=1; n<=myrank; ++n) {
+      tagstart += ninject_eachrank[n-1];
     }
 
     auto &pi = prtcl_idata;
-    par_for("ptags",DevExeSpace(),0,(nprtcl_thispack-1),
+    par_for("ptags",DevExeSpace(),nprtcl_thispack,(nprtcl_thispack+npart_to_init-1),
     KOKKOS_LAMBDA(const int p) {
       pi(PTAG,p) = tagstart + p;
     });
 
-  // tags are assigned sequentially across ranks
-  } else if (assign.compare("rank_order") == 0) {
-    int myrank = global_variable::my_rank;
+  // tags are tag_assign_methoded sequentially across ranks
+  } else if (tag_assign_method.compare("rank_order") == 0) {
     int nranks = global_variable::nranks;
     auto &pi = prtcl_idata;
-    par_for("ptags",DevExeSpace(),0,(nprtcl_thispack-1),
+    par_for("ptags",DevExeSpace(),nprtcl_thispack,(nprtcl_thispack+npart_to_init-1),
     KOKKOS_LAMBDA(const int p) {
-      pi(PTAG,p) = myrank + nranks*p;
+      pi(PTAG,p) = tagstart + myrank + nranks*p;
     });
 
   // tag algorithm not recognized, so quit with error
   } else {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-              << "Particle tag assignment type = '" << assign << "' not recognized"
+              << "Particle tag tag_assign_methodment type = '" << tag_assign_method << "' not recognized"
               << std::endl;
     std::exit(EXIT_FAILURE);
+  }
+  for (int n=1; n<=myrank; ++n) { // Update maximum tag used : grows monotonically -> tags never repeat/are freed
+    max_tag_assigned += ninject_eachrank[n-1];
   }
 }
 
@@ -314,6 +317,7 @@ void Particles::UpdatePrtclInfo() {
   for (int n=0; n<pmy_pack->pmesh->nmb_packs_thisrank; ++n) {
     np_thisrank += nprtcl_thispack;
   }
+  nprtcl_thispack = np_thisrank;
   
   int *np_eachrank = pmy_pack->pmesh->nprtcl_eachrank;
   np_eachrank[global_variable::my_rank] = np_thisrank;

@@ -43,6 +43,7 @@ struct ParticlesTaskIDs {
   TaskID csend;
   TaskID crecv;
   TaskID newdt;
+  TaskID inj;
 };
 
 namespace particles {
@@ -103,6 +104,12 @@ class Particles {
   Real prtcl_push_safety; // "Safety factor" to ensure time-step doesn't cause issues when iterating
   Real prtcl_cost; // "Cost factor" for load balancing
   bool ncycle_injection; // How often should particle injection be executed/attempted
+  int max_nprtcl_per_rank; // Each rank can't have more than this number of particles
+  int max_nprtcl_total; // The simulation can not exceed this number of particles
+  Real ppc; // particle-per-cell as specified by user in input file
+  int* ninject_eachrank;
+  std::string tag_assign_method; // Method to assign particle tags
+  int max_tag_assigned;
 
   ParticlesPusher pusher;
   InjectionParams inject_pars;
@@ -114,7 +121,7 @@ class Particles {
   ParticlesTaskIDs id;
 
   // functions...
-  void CreateParticleTags(ParameterInput *pin);
+  void CreateParticleTags();
   void AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> tl);
   void CountPartclsPerMB(int *ppmb);
   TaskStatus Push(Driver *pdriver, int stage);
@@ -128,6 +135,7 @@ class Particles {
   TaskStatus NewTimeStep(Driver *pdriver, int stage);
   // void UpdateGIDLB(int &prtclgid, int newrank, int myrank, int mygid, int *pcounter,
   //              DualArray1D<ParticleLocationData> slist, int p);
+  TaskStatus Injection(Driver *pdriver, int stage);
 
   void BorisStepGR( const Real dt, const bool only_v );
   void HamiltonianGeodesicsIterations( const Real dt );
@@ -137,7 +145,8 @@ class Particles {
   // injection/initialization functions
   void UpdatePrtclInfo();
   void SelectCellsForInjection(DvceArray2D<int> &cell_inj, int &num_good_cells);
-  void InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &num_good_cells);
+  void InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &num_good_cells, const int &nprtcl_to_inject);
+  TaskStatus ContinuousInjection();
 
  private:
   MeshBlockPack* pmy_pack;  // ptr to MeshBlockPack containing this Particles
