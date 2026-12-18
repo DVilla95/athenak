@@ -158,6 +158,9 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     default:
       break;
   }
+  // Needed for initial diagnostics
+  Kokkos::realloc(prtcl_rdata, nrdata, 0);
+  Kokkos::realloc(prtcl_idata, nidata, 0);
 
   // allocate boundary object
   pbval_part = new ParticlesBoundaryValues(this, pin);
