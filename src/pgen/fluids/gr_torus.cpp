@@ -228,9 +228,15 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         // compute number of particles as real number, since ppc can be < 1
         int ncells = indcs.nx1*indcs.nx2*indcs.nx3;
         Real ppc = pin->GetOrAddReal("particles","ppc",1.0);
+        ppc *= 0.1;
         Real r_npart = ppc*static_cast<Real>(nmb*ncells);
         // then cast to integer
         int nprtcl_to_inject = static_cast<int>(r_npart);
+        pmbp->ppart->ninject_eachrank[global_variable::my_rank] = nprtcl_to_inject;
+#if MPI_PARALLEL_ENABLED
+        // Share number of particles on each rank with all ranks
+        MPI_Allgather(&nprtcl_to_inject,1,MPI_INT,pmbp->ppart->ninject_eachrank,1,MPI_INT,MPI_COMM_WORLD);
+#endif
         pmbp->ppart->InitializePrtcls(only_good_cells, num_good_cells, nprtcl_to_inject);
       }
     }

@@ -41,9 +41,10 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   ppc = pin->GetOrAddReal("particles","ppc",1.0);
   prtcl_cost = pin->GetOrAddReal("particles","prtcl_balance_cost",0.1);
   tag_assign_method = pin->GetOrAddString("particles","assign_tag","index_order");
-  max_nprtcl_total = pin->GetInteger("particles","max_nprtcl");
+  max_nprtcl_total = pin->GetInteger("particles","max_nprtcl"); // Required
   int nprtcl_per_rank = static_cast<int>(max_nprtcl_total/global_variable::nranks);
   max_nprtcl_per_rank = pin->GetOrAddInteger("particles","max_nprtcl_per_rank",nprtcl_per_rank);
+  ncycle_injection = pin->GetOrAddInteger("particles","ncycle_injection",1000);
 
   // select particle type
   {
@@ -178,7 +179,9 @@ Particles::~Particles() {
 void Particles::CreateParticleTags() {
 
   int tagstart = max_tag_assigned;
+  std::cout << "max_tag_1: " << max_tag_assigned << std::endl;
   int myrank = global_variable::my_rank;
+  int nranks = global_variable::nranks;
   const int npart_to_init = ninject_eachrank[myrank];
   // tags are tag_assign_methoded sequentially within this rank, starting at 0 with rank=0
   if (tag_assign_method.compare("index_order") == 0) {
@@ -189,14 +192,14 @@ void Particles::CreateParticleTags() {
     auto &pi = prtcl_idata;
     par_for("ptags",DevExeSpace(),nprtcl_thispack,(nprtcl_thispack+npart_to_init-1),
     KOKKOS_LAMBDA(const int p) {
-      pi(PTAG,p) = tagstart + p;
+      std::cout << "Adding TAG: " << tagstart+p-nprtcl_thispack << std::endl;
+      pi(PTAG,p) = tagstart + p - nprtcl_thispack;
     });
 
   // tags are tag_assign_methoded sequentially across ranks
   } else if (tag_assign_method.compare("rank_order") == 0) {
-    int nranks = global_variable::nranks;
     auto &pi = prtcl_idata;
-    par_for("ptags",DevExeSpace(),nprtcl_thispack,(nprtcl_thispack+npart_to_init-1),
+    par_for("ptags",DevExeSpace(),0,(npart_to_init-1),
     KOKKOS_LAMBDA(const int p) {
       pi(PTAG,p) = tagstart + myrank + nranks*p;
     });
@@ -208,9 +211,10 @@ void Particles::CreateParticleTags() {
               << std::endl;
     std::exit(EXIT_FAILURE);
   }
-  for (int n=1; n<=myrank; ++n) { // Update maximum tag used : grows monotonically -> tags never repeat/are freed
-    max_tag_assigned += ninject_eachrank[n-1];
+  for (int n=0; n<nranks; ++n) { // Update maximum tag used : grows monotonically -> tags never repeat/are freed
+    max_tag_assigned += ninject_eachrank[n];
   }
+  std::cout << "max_tag_2: " << max_tag_assigned << std::endl;
 }
 
 //----------------------------------------------------------------------------------------
@@ -259,7 +263,6 @@ TaskStatus Particles::NewTimeStep(Driver *pdrive, int stage) {
 
     // If a particle is almost at the boundary of a meshblock
     // you have nghost*dx space before the InterpolateFields function goes into segmentation fault
-    min_dt1 = 1.0; min_dt2 = 1.0; min_dt3 = 1.0;
     min_dt1 = std::fmin(( mbsize.d_view(m).dx1*nghst/v[0] ), min_dt1);
     min_dt2 = std::fmin(( mbsize.d_view(m).dx2*nghst/v[1] ), min_dt2);
     min_dt3 = std::fmin(( mbsize.d_view(m).dx3*nghst/v[2] ), min_dt3);

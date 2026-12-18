@@ -103,7 +103,7 @@ class Particles {
 	bool is_gca; // Store if the system in question has only two velocity components
   Real prtcl_push_safety; // "Safety factor" to ensure time-step doesn't cause issues when iterating
   Real prtcl_cost; // "Cost factor" for load balancing
-  bool ncycle_injection; // How often should particle injection be executed/attempted
+  int ncycle_injection; // How often should particle injection be executed/attempted
   int max_nprtcl_per_rank; // Each rank can't have more than this number of particles
   int max_nprtcl_total; // The simulation can not exceed this number of particles
   Real ppc; // particle-per-cell as specified by user in input file
@@ -133,8 +133,6 @@ class Particles {
   TaskStatus ClearSend(Driver *pdriver, int stage);
   TaskStatus ClearRecv(Driver *pdriver, int stage);
   TaskStatus NewTimeStep(Driver *pdriver, int stage);
-  // void UpdateGIDLB(int &prtclgid, int newrank, int myrank, int mygid, int *pcounter,
-  //              DualArray1D<ParticleLocationData> slist, int p);
   TaskStatus Injection(Driver *pdriver, int stage);
 
   void BorisStepGR( const Real dt, const bool only_v );

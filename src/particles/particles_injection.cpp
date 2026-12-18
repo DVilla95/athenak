@@ -382,7 +382,7 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
   const Real max_en = inject_pars.energy_max;
   const Real min_en = inject_pars.energy_min;
 
-  Kokkos::Random_XorShift64_Pool<> prtcl_rand(gids);
+  Kokkos::Random_XorShift64_Pool<> prtcl_rand(gids+pmy_pack->pmesh->ncycle);
   DvceArray5D<Real> u0_, w0_;
   DvceArray5D<Real> bcc_;
   if (pmy_pack->phydro != nullptr) {
@@ -395,8 +395,8 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
   }
 
   if (npart_to_init > 0) { //Extend arrays if needed
-    Kokkos::realloc(prtcl_rdata, nrdata, npart+npart_to_init);
-    Kokkos::realloc(prtcl_idata, nidata, npart+npart_to_init);
+    Kokkos::resize(prtcl_rdata, nrdata, npart+npart_to_init);
+    Kokkos::resize(prtcl_idata, nidata, npart+npart_to_init);
   }
 
   par_for("part_init", DevExeSpace(),npart,npart+npart_to_init-1,
@@ -426,7 +426,7 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
     pr(IPX,p) = x1v; pr(IPY,p) = x2v; pr(IPZ,p) = x3v;
     Real u[3], b[3];
     b[0] = bcc_(m,IBX,k,j,i);  b[1] = bcc_(m,IBY,k,j,i);  b[2] = bcc_(m,IBZ,k,j,i);
-    if (flow_align) { u[0] = w0_(m,IVX,k,j,i); u[1] = w0_(m,IVY,k,j,i); u[2] = w0_(m,IVZ,k,j,i);}
+    if (flow_align) { u[0] = w0_(m,IVX,k,j,i); u[1] = w0_(m,IVY,k,j,i); u[2] = w0_(m,IVZ,k,j,i); }
     else if (to_center) { 
       const Real vr = -1.0; // Radial velocity directed to center
       const Real R = sqrt(SQR(x1v) + SQR(x2v)); // Cylindrical radius
@@ -487,6 +487,7 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
 TaskStatus Particles::ContinuousInjection() {
   // Particle count is already consistent across ranks because of boundary communication
   // Each rank checks if it has room for more particles
+  if ( pmy_pack->pmesh->nprtcl_total >= max_nprtcl_total ) { return TaskStatus::complete; }
   int nprtcls_to_add = 0;
   DvceArray2D<int> cells_for_injection; // Array holds the m,k,j,i indeces of the cells that can be used to initialize particles
   int ncells;
@@ -496,6 +497,7 @@ TaskStatus Particles::ContinuousInjection() {
     // Count how many prtcls would be added to this rank
     nprtcls_to_add = static_cast<int>(ncells*ppc);
   }
+  std::cout << "Rank " << global_variable::my_rank << " would add " << nprtcls_to_add << " prtcls." << std::endl;
   // Share how many particles each rank would add
   ninject_eachrank[global_variable::my_rank] = nprtcls_to_add;
 #if MPI_PARALLEL_ENABLED
@@ -513,14 +515,22 @@ TaskStatus Particles::ContinuousInjection() {
   // each rank shrinks the number of particles it is allowed to add accordingly
   Real frac_to_add = 1.0;
   if (tot_nprtcls_projected > max_nprtcl_total) {
-    frac_to_add = static_cast<Real>(nprtcls_to_add)/tot_nprtcls_added;
+    tot_nprtcls_added -= tot_nprtcls_projected - max_nprtcl_total;
+    frac_to_add = static_cast<Real>(tot_nprtcls_added)/nprtcls_to_add;
   }
+  std::cout << frac_to_add << " " << tot_nprtcls_projected << " " << max_nprtcl_total << std::endl;
   nprtcls_to_add = static_cast<int>(nprtcls_to_add*frac_to_add);
-  // Proceed to injection
-  if (nprtcls_to_add > 0) {
-    InitializePrtcls(cells_for_injection, ncells, nprtcls_to_add);
+  std::cout << "Rank " << global_variable::my_rank << " will add " << nprtcls_to_add << " prtcls." << std::endl;
+  if (frac_to_add != 1.0) { // Need to re-sync particles to be injected across ranks. Can be done without comms
+    for (int n = 0; n<global_variable::nranks; ++n) {
+      Real corrected_frac   = static_cast<Real>(tot_nprtcls_added)/ninject_eachrank[n];
+      Real corrected_to_add = static_cast<int>(ninject_eachrank[n]*corrected_frac);
+      ninject_eachrank[n]   = corrected_to_add;
+    }
   }
-  // InitializePrtcls synchronizes particle counts across ranks and at mesh level
+  // Proceed to injection
+  InitializePrtcls(cells_for_injection, ncells, nprtcls_to_add);
+  // InitializePrtcls synchronizes particle counts across ranks and at mesh level, thus needs to be called even for nprtcls_to_add == 0
 
   return TaskStatus::complete;
 }
