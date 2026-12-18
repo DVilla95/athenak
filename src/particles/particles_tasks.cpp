@@ -37,7 +37,8 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
   id.recvp  = tl["before_timeintegrator"]->AddTask(&Particles::RecvP, this, id.sendp);
   id.crecv  = tl["before_timeintegrator"]->AddTask(&Particles::ClearRecv, this, id.recvp);
   id.csend  = tl["before_timeintegrator"]->AddTask(&Particles::ClearSend, this, id.crecv);
-  id.newdt  = tl["before_timeintegrator"]->AddTask(&Particles::NewTimeStep, this, id.csend);
+  id.inj    = tl["before_timeintegrator"]->AddTask(&Particles::Injection, this, id.csend);
+  id.newdt  = tl["before_timeintegrator"]->AddTask(&Particles::NewTimeStep, this, id.inj);
 
   return;
 }
@@ -107,6 +108,20 @@ TaskStatus Particles::ClearSend(Driver *pdrive, int stage) {
 TaskStatus Particles::ClearRecv(Driver *pdrive, int stage) {
   // check receives of particles complete
   TaskStatus tstat = pbval_part->ClearPrtclRecv();
+  return tstat;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn TaskList Particles::Injection
+//! \brief Wrapper task list function that runs injection logic
+
+TaskStatus Particles::Injection(Driver *pdrive, int stage) {
+  // check if cycle for injection
+  TaskStatus tstat = TaskStatus::complete;
+  if (pmy_pack->pmesh->ncycle % ncycle_injection == 0) {
+    // Particle number already up to date across ranks from bvals
+    tstat = ContinuousInjection();
+  }
   return tstat;
 }
 

@@ -718,7 +718,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
       Kokkos::deep_copy(ppart->prtcl_rdata, d_fromrst_rdata);
       Kokkos::deep_copy(ppart->prtcl_idata, d_fromrst_idata);
 
-      pm->UpdatePrtclInfo();
+      ppart->UpdatePrtclInfo();
     }
   }
 

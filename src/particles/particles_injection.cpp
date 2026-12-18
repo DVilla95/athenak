@@ -354,7 +354,7 @@ void Particles::SelectCellsForInjection(DvceArray2D<int> &only_good_cells, int &
   return;
 }
 
-void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &num_good_cells) {
+void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &num_good_cells, const int &npart_to_init) {
   const int nmb = pmy_pack->nmb_thispack;
   const bool is_gca = is_gca;
   const bool set_radius = inject_pars.init_gyroradius;
@@ -382,7 +382,7 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
   const Real max_en = inject_pars.energy_max;
   const Real min_en = inject_pars.energy_min;
 
-  Kokkos::Random_XorShift64_Pool<> prtcl_rand(gids);
+  Kokkos::Random_XorShift64_Pool<> prtcl_rand(gids+pmy_pack->pmesh->ncycle);
   DvceArray5D<Real> u0_, w0_;
   DvceArray5D<Real> bcc_;
   if (pmy_pack->phydro != nullptr) {
@@ -394,71 +394,143 @@ void Particles::InitializePrtcls(const DvceArray2D<int> &cell_inj, const int &nu
     bcc_ = pmy_pack->pmhd->bcc0;
   }
 
-  par_for("part_init", DevExeSpace(),0,npart-1,
-    KOKKOS_LAMBDA(const int p){
-      auto prtcl_gen = prtcl_rand.get_state();
-      const int cc = static_cast<int>(prtcl_gen.frand()*num_good_cells);
-      const int m = cell_inj(cc,0);
-      const int k = cell_inj(cc,1);
-      const int j = cell_inj(cc,2);
-      const int i = cell_inj(cc,3);
+  if (npart_to_init > 0) { //Extend arrays if needed
+    Kokkos::resize(prtcl_rdata, nrdata, npart+npart_to_init);
+    Kokkos::resize(prtcl_idata, nidata, npart+npart_to_init);
+  }
 
-      //Actually initialize the particle
-      const Real x1min = size.d_view(m).x1min;
-      const Real x1max = size.d_view(m).x1max;
-      const Real x2min = size.d_view(m).x2min;
-      const Real x2max = size.d_view(m).x2max;
-      const Real x3min = size.d_view(m).x3min;
-      const Real x3max = size.d_view(m).x3max;
-      Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-      Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-      Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-      // Scatter around cell center (still within cell)
-      x1v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx1;
-      x2v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx2;
-      x3v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx3;
-      pi(PGID,p) = gids+m;
-      pr(IPX,p) = x1v; pr(IPY,p) = x2v; pr(IPZ,p) = x3v;
-      Real u[3], b[3];
-      b[0] = bcc_(m,IBX,k,j,i);  b[1] = bcc_(m,IBY,k,j,i);  b[2] = bcc_(m,IBZ,k,j,i);
-      if (flow_align) { u[0] = w0_(m,IVX,k,j,i); u[1] = w0_(m,IVY,k,j,i); u[2] = w0_(m,IVZ,k,j,i);}
-      else if (to_center) { 
-        const Real vr = -1.0; // Radial velocity directed to center
-        const Real R = sqrt(SQR(x1v) + SQR(x2v)); // Cylindrical radius
-        const Real r = sqrt(SQR(x3v) + SQR(R)); // Spherical radius
-        const Real sin_phi = x2v/R;
-        const Real cos_phi = x1v/R;
-        const Real sin_theta = R/r;
-        const Real cos_theta = x3v/r;
-        u[0] = sin_theta*cos_phi*vr; 
-        u[1] = sin_theta*sin_phi*vr; 
-        u[2] = cos_theta*vr;
-      }
-      else { u[0] = 0.1*(0.5 - prtcl_gen.frand()); u[1] = 0.1*(0.5 - prtcl_gen.frand()); u[2] = 0.1*(0.5 - prtcl_gen.frand());}
-      Real this_en = min_en + prtcl_gen.frand()*(max_en - min_en);
-      prtcl_rand.free_state(prtcl_gen);
+  par_for("part_init", DevExeSpace(),npart,npart+npart_to_init-1,
+  KOKKOS_LAMBDA(const int p){
+    auto prtcl_gen = prtcl_rand.get_state();
+    const int cc = static_cast<int>(prtcl_gen.frand()*num_good_cells);
+    const int m = cell_inj(cc,0);
+    const int k = cell_inj(cc,1);
+    const int j = cell_inj(cc,2);
+    const int i = cell_inj(cc,3);
 
-      InjectKineticPrtcl( x1v, x2v, x3v, u, b, massive, q_over_m, this_en, max_en, min_en,
-                         coord.is_minkowski, coord.bh_spin, set_radius );
-      Real gu[4][4], gl[4][4];
-      ComputeMetricAndInverse(x1v,x2v,x3v,coord.is_minkowski,coord.bh_spin,gl,gu); 
-      if (!is_gca) {
-        pr(IPVX,p) = gl[1][1]*u[0] + gl[1][2]*u[1] + gl[1][3]*u[2];
-        pr(IPVY,p) = gl[2][1]*u[0] + gl[2][2]*u[1] + gl[2][3]*u[2];
-        pr(IPVZ,p) = gl[3][1]*u[0] + gl[3][2]*u[1] + gl[3][3]*u[2];
-      } else {
-        Real u_0 = 0.0;
-        for (int i1 = 0; i1 < 3; ++i1 ){ 
-          for (int i2 = 0; i2 < 3; ++i2 ){
-            u_0 += gl[i1+1][i2+1]*u[i1]*u[i2];
-          }
+    //Actually initialize the particle
+    const Real x1min = size.d_view(m).x1min;
+    const Real x1max = size.d_view(m).x1max;
+    const Real x2min = size.d_view(m).x2min;
+    const Real x2max = size.d_view(m).x2max;
+    const Real x3min = size.d_view(m).x3min;
+    const Real x3max = size.d_view(m).x3max;
+    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
+    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
+    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
+    // Scatter around cell center (still within cell)
+    x1v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx1;
+    x2v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx2;
+    x3v += (0.5 - prtcl_gen.frand())*size.d_view(m).dx3;
+    pi(PGID,p) = gids+m;
+    pr(IPX,p) = x1v; pr(IPY,p) = x2v; pr(IPZ,p) = x3v;
+    Real u[3], b[3];
+    b[0] = bcc_(m,IBX,k,j,i);  b[1] = bcc_(m,IBY,k,j,i);  b[2] = bcc_(m,IBZ,k,j,i);
+    if (flow_align) { u[0] = w0_(m,IVX,k,j,i); u[1] = w0_(m,IVY,k,j,i); u[2] = w0_(m,IVZ,k,j,i); }
+    else if (to_center) { 
+      const Real vr = -1.0; // Radial velocity directed to center
+      const Real R = sqrt(SQR(x1v) + SQR(x2v)); // Cylindrical radius
+      const Real r = sqrt(SQR(x3v) + SQR(R)); // Spherical radius
+      const Real sin_phi = x2v/R;
+      const Real cos_phi = x1v/R;
+      const Real sin_theta = R/r;
+      const Real cos_theta = x3v/r;
+      u[0] = sin_theta*cos_phi*vr; 
+      u[1] = sin_theta*sin_phi*vr; 
+      u[2] = cos_theta*vr;
+    }
+    else { u[0] = 0.1*(0.5 - prtcl_gen.frand()); u[1] = 0.1*(0.5 - prtcl_gen.frand()); u[2] = 0.1*(0.5 - prtcl_gen.frand());}
+    Real this_en = min_en + prtcl_gen.frand()*(max_en - min_en);
+    prtcl_rand.free_state(prtcl_gen);
+
+    InjectKineticPrtcl( x1v, x2v, x3v, u, b, massive, q_over_m, this_en, max_en, min_en,
+                       coord.is_minkowski, coord.bh_spin, set_radius );
+    Real gu[4][4], gl[4][4];
+    ComputeMetricAndInverse(x1v,x2v,x3v,coord.is_minkowski,coord.bh_spin,gl,gu); 
+    if (!is_gca) {
+      pr(IPVX,p) = gl[1][1]*u[0] + gl[1][2]*u[1] + gl[1][3]*u[2];
+      pr(IPVY,p) = gl[2][1]*u[0] + gl[2][2]*u[1] + gl[2][3]*u[2];
+      pr(IPVZ,p) = gl[3][1]*u[0] + gl[3][2]*u[1] + gl[3][3]*u[2];
+    } else {
+      Real u_0 = 0.0;
+      for (int i1 = 0; i1 < 3; ++i1 ){ 
+        for (int i2 = 0; i2 < 3; ++i2 ){
+          u_0 += gl[i1+1][i2+1]*u[i1]*u[i2];
         }
-        pr(IPVX,p) = sqrt(u_0);
-        pr(IPVY,p) = 0.001;
       }
+      pr(IPVX,p) = sqrt(u_0);
+      pr(IPVY,p) = 0.001;
+    }
   });
-  std::cout << "Injected " << npart << " particles in rank " << global_variable::my_rank << "." << std::endl;
+
+  // Assign IDs to new particles
+  CreateParticleTags();
+
+  npart += npart_to_init; // Update number of particles on this rank
+  pmy_pack->pmesh->nprtcl_thisrank = npart; // Keep aligned
+  int* np_eachrank = pmy_pack->pmesh->nprtcl_eachrank;
+  np_eachrank[global_variable::my_rank] = npart;
+#if MPI_PARALLEL_ENABLED
+  // Share number of particles on each rank with all ranks
+  MPI_Allgather(&npart,1,MPI_INT,np_eachrank,1,MPI_INT,MPI_COMM_WORLD);
+#endif
+  // Update mesh-wide count
+  pmy_pack->pmesh->nprtcl_total = 0;
+  for (int n=0; n<global_variable::nranks; ++n) {
+    pmy_pack->pmesh->nprtcl_total += np_eachrank[n];
+  }
+
+  std::cout << "Injected " << npart_to_init << " (total: " << nprtcl_thispack << ") particles in rank " << global_variable::my_rank << "." << std::endl;
   return;
+}
+
+TaskStatus Particles::ContinuousInjection() {
+  // Particle count is already consistent across ranks because of boundary communication
+  // Each rank checks if it has room for more particles
+  if ( pmy_pack->pmesh->nprtcl_total >= max_nprtcl_total ) { return TaskStatus::complete; }
+  int nprtcls_to_add = 0;
+  DvceArray2D<int> cells_for_injection; // Array holds the m,k,j,i indeces of the cells that can be used to initialize particles
+  int ncells;
+  if (nprtcl_thispack < max_nprtcl_per_rank) { 
+    // Each rank checks if it has cells that meet the injection criteria
+    SelectCellsForInjection(cells_for_injection, ncells);
+    // Count how many prtcls would be added to this rank
+    nprtcls_to_add = static_cast<int>(ncells*ppc);
+  }
+  // Share how many particles each rank would add
+  ninject_eachrank[global_variable::my_rank] = nprtcls_to_add;
+#if MPI_PARALLEL_ENABLED
+    // Share number of particles on each rank with all ranks
+    MPI_Allgather(&nprtcls_to_add,1,MPI_INT,ninject_eachrank,1,MPI_INT,MPI_COMM_WORLD);
+#endif
+  // Count how many particles you would end up with in total
+  int tot_nprtcls_projected = 0;
+  int tot_nprtcls_added = 0;
+  for (int n=0; n<global_variable::nranks; ++n) {
+    tot_nprtcls_projected += pmy_pack->pmesh->nprtcl_eachrank[n] + ninject_eachrank[n];
+    tot_nprtcls_added += ninject_eachrank[n];
+  }
+  // If maximum number of particles allowed for the simulation would be exceeded, 
+  // each rank shrinks the number of particles it is allowed to add accordingly
+  Real frac_thisrank = 1.0;
+  Real avail_to_add = nprtcls_to_add;
+  if (tot_nprtcls_projected > max_nprtcl_total) {
+    frac_thisrank = static_cast<Real>(nprtcls_to_add)/tot_nprtcls_added;
+    avail_to_add = tot_nprtcls_added - (tot_nprtcls_projected - max_nprtcl_total);
+  }
+  nprtcls_to_add = static_cast<int>(avail_to_add*frac_thisrank);
+  if (frac_thisrank != 1.0) { // Need to re-sync particles to be injected across ranks. Can be done without comms
+    for (int n = 0; n<global_variable::nranks; ++n) {
+      Real rank_frac   = static_cast<Real>(ninject_eachrank[n])/tot_nprtcls_added;
+      Real corrected_to_add = static_cast<int>(avail_to_add*rank_frac);
+      ninject_eachrank[n]   = corrected_to_add;
+    }
+  }
+  // Proceed to injection
+  InitializePrtcls(cells_for_injection, ncells, nprtcls_to_add);
+  // InitializePrtcls synchronizes particle counts across ranks and at mesh level, thus needs to be called even for nprtcls_to_add == 0
+
+  return TaskStatus::complete;
 }
 
 } //namespace

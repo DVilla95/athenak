@@ -163,7 +163,6 @@ class Mesh {
   void NewTimeStep(const Real tlim);
   void RefreshSTSParabolicTimeStep();
   void AddCoordinatesAndPhysics(ParameterInput *pinput);
-  void UpdatePrtclInfo();
   void AddCyclicZoom(ParameterInput *pin);
   BoundaryFlag GetBoundaryFlag(const std::string& input_string);
   std::string GetBoundaryString(BoundaryFlag input_flag);

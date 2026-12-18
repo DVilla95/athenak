@@ -211,17 +211,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     if (inject_particles) {
       // Define criterium for how to initialize particles
       int num_good_cells;
-      int nmb = (pmbp->nmb_thispack);
-      int &ng = indcs.ng;
-      int n1 = indcs.nx1 + 2*ng;
-      int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-      int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
-      // Array stores whether or not the Cell is viable for particle injection
+      // Array stores which cells are viable for particle injection
       // based on criterium
       DvceArray2D<int> only_good_cells; // Array holds the m,k,j,i indeces of the cells that can be used to initialize particles
       pmbp->ppart->SelectCellsForInjection(only_good_cells, num_good_cells);
 
-      if ( num_good_cells==0 ) {
+      if ( num_good_cells == 0 ) {
         auto &pr = pmbp->ppart->prtcl_rdata;
         auto &pi = pmbp->ppart->prtcl_idata;
         int &npart = pmbp->ppart->nprtcl_thispack;
@@ -230,10 +225,22 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Kokkos::realloc(pi, pmbp->ppart->nidata, 0);
         std::cout << "None of the MBs on rank " << global_variable::my_rank << " satisfy the injection criterium. Deleted particles."<< std::endl;
       } else {
-        pmbp->ppart->InitializePrtcls(only_good_cells, num_good_cells);
+        // compute number of particles as real number, since ppc can be < 1
+        int ncells = indcs.nx1*indcs.nx2*indcs.nx3;
+        Real ppc = pin->GetOrAddReal("particles","ppc",1.0);
+        ppc *= 0.1;
+        Real r_npart = ppc*static_cast<Real>(nmb*ncells);
+        // then cast to integer
+        int nprtcl_to_inject = static_cast<int>(r_npart);
+        pmbp->ppart->ninject_eachrank[global_variable::my_rank] = nprtcl_to_inject;
+#if MPI_PARALLEL_ENABLED
+        // Share number of particles on each rank with all ranks
+        MPI_Allgather(&nprtcl_to_inject,1,MPI_INT,pmbp->ppart->ninject_eachrank,1,MPI_INT,MPI_COMM_WORLD);
+#endif
+        pmbp->ppart->InitializePrtcls(only_good_cells, num_good_cells, nprtcl_to_inject);
       }
     }
-    pmbp->pmesh->UpdatePrtclInfo();
+    pmbp->ppart->UpdatePrtclInfo();
   }
 
   // return if restart
