@@ -497,7 +497,6 @@ TaskStatus Particles::ContinuousInjection() {
     // Count how many prtcls would be added to this rank
     nprtcls_to_add = static_cast<int>(ncells*ppc);
   }
-  std::cout << "Rank " << global_variable::my_rank << " would add " << nprtcls_to_add << " prtcls." << std::endl;
   // Share how many particles each rank would add
   ninject_eachrank[global_variable::my_rank] = nprtcls_to_add;
 #if MPI_PARALLEL_ENABLED
@@ -513,18 +512,17 @@ TaskStatus Particles::ContinuousInjection() {
   }
   // If maximum number of particles allowed for the simulation would be exceeded, 
   // each rank shrinks the number of particles it is allowed to add accordingly
-  Real frac_to_add = 1.0;
+  Real frac_thisrank = 1.0;
+  Real avail_to_add = nprtcls_to_add;
   if (tot_nprtcls_projected > max_nprtcl_total) {
-    tot_nprtcls_added -= tot_nprtcls_projected - max_nprtcl_total;
-    frac_to_add = static_cast<Real>(tot_nprtcls_added)/nprtcls_to_add;
+    frac_thisrank = static_cast<Real>(nprtcls_to_add)/tot_nprtcls_added;
+    avail_to_add = tot_nprtcls_added - (tot_nprtcls_projected - max_nprtcl_total);
   }
-  std::cout << frac_to_add << " " << tot_nprtcls_projected << " " << max_nprtcl_total << std::endl;
-  nprtcls_to_add = static_cast<int>(nprtcls_to_add*frac_to_add);
-  std::cout << "Rank " << global_variable::my_rank << " will add " << nprtcls_to_add << " prtcls." << std::endl;
-  if (frac_to_add != 1.0) { // Need to re-sync particles to be injected across ranks. Can be done without comms
+  nprtcls_to_add = static_cast<int>(avail_to_add*frac_thisrank);
+  if (frac_thisrank != 1.0) { // Need to re-sync particles to be injected across ranks. Can be done without comms
     for (int n = 0; n<global_variable::nranks; ++n) {
-      Real corrected_frac   = static_cast<Real>(tot_nprtcls_added)/ninject_eachrank[n];
-      Real corrected_to_add = static_cast<int>(ninject_eachrank[n]*corrected_frac);
+      Real rank_frac   = static_cast<Real>(ninject_eachrank[n])/tot_nprtcls_added;
+      Real corrected_to_add = static_cast<int>(avail_to_add*rank_frac);
       ninject_eachrank[n]   = corrected_to_add;
     }
   }

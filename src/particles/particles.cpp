@@ -179,7 +179,6 @@ Particles::~Particles() {
 void Particles::CreateParticleTags() {
 
   int tagstart = max_tag_assigned;
-  std::cout << "max_tag_1: " << max_tag_assigned << std::endl;
   int myrank = global_variable::my_rank;
   int nranks = global_variable::nranks;
   const int npart_to_init = ninject_eachrank[myrank];
@@ -192,7 +191,6 @@ void Particles::CreateParticleTags() {
     auto &pi = prtcl_idata;
     par_for("ptags",DevExeSpace(),nprtcl_thispack,(nprtcl_thispack+npart_to_init-1),
     KOKKOS_LAMBDA(const int p) {
-      std::cout << "Adding TAG: " << tagstart+p-nprtcl_thispack << std::endl;
       pi(PTAG,p) = tagstart + p - nprtcl_thispack;
     });
 
@@ -214,7 +212,6 @@ void Particles::CreateParticleTags() {
   for (int n=0; n<nranks; ++n) { // Update maximum tag used : grows monotonically -> tags never repeat/are freed
     max_tag_assigned += ninject_eachrank[n];
   }
-  std::cout << "max_tag_2: " << max_tag_assigned << std::endl;
 }
 
 //----------------------------------------------------------------------------------------
